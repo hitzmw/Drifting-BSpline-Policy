@@ -40,7 +40,7 @@ def _write_replay(path, with_gripper=False):
     data.create_dataset("ee_pose", data=control[:, :6])
     if with_gripper:
         data.create_dataset("gripper_position", data=episode_ids * 0.01)
-    for key in ("D435_color", "D405_color"):
+    for key in ("D455_color", "D405_color"):
         images = np.broadcast_to(
             episode_ids[:, None, None, None], (steps, 128, 128, 3)
         ).astype(np.uint8)

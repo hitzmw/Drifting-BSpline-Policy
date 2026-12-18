@@ -19,7 +19,7 @@ from bspline_policy.policy.drifting_unet_franka_bspline_image_policy import (
 FORMAT = "franka-drifting-bspline-v1"
 ACTION_DIMS = {"franka_bowl": 8, "wipe_bb": 7}
 ALIASES = {
-    "sideview_image": ("sideview_image", "D435_color", "D455_color"),
+    "sideview_image": ("sideview_image", "D455_color"),
     "wrist_image": ("wrist_image", "D405_color"),
     "ee_pose": ("ee_pose",),
     "gripper_pos": ("gripper_pos", "gripper_position"),
@@ -159,7 +159,7 @@ class FrankaPolicy(FramePolicy):
     def check(self):
         """Warm up both cameras and the policy without opening a robot connection."""
         sample = {
-            "D435_color": np.zeros((128, 128, 3), dtype=np.uint8),
+            "D455_color": np.zeros((128, 128, 3), dtype=np.uint8),
             "D405_color": np.zeros((128, 128, 3), dtype=np.uint8),
             "ee_pose": np.zeros(6),
             "joint_positions": np.zeros(7),

@@ -17,7 +17,7 @@ python -m pip install --no-deps robomimic==0.2.0
 
 ## Train
 
-Provide your own Zarr demonstrations with cumulative `meta/episode_ends`. Both tasks use `data/D435_color` and `data/D405_color` (side and wrist RGB, 128×128, uint8), `data/ee_pose` (xyz and roll, pitch, yaw) and `data/control`.
+Provide your own Zarr demonstrations with cumulative `meta/episode_ends`. Both tasks use `data/D455_color` and `data/D405_color` (side and wrist RGB, 128×128, uint8), `data/ee_pose` (xyz and roll, pitch, yaw) and `data/control`.
 
 | Task | Additional observation | Control target |
 | --- | --- | --- |

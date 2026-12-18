@@ -1,6 +1,6 @@
 """Franka real-robot Zarr data with B-spline action parameters.
 
-  - D435_color: fixed third-person view [128,128,3] (D455 in wipe_bb)
+  - D455_color: fixed third-person view [128,128,3]
   - D405_color: wrist (eye-in-hand) view [128,128,3]
   - ee_pose: [6] xyz + euler
   - joint_positions: optional [7] joint-state observation
@@ -72,7 +72,7 @@ class FrankaBSplineImageDataset(BaseImageDataset):
                 raise ValueError("Joint observation and task configuration disagree")
         if self.has_gripper and "gripper_position" not in data:
             raise ValueError("Gripper control requires data/gripper_position")
-        for camera in ("D435_color", "D405_color"):
+        for camera in ("D455_color", "D405_color"):
             images = data[camera]
             if images.dtype != np.uint8 or images.shape[1:] != (128, 128, 3):
                 raise ValueError(f"Expected data/{camera} as uint8 [T,128,128,3]")
@@ -83,7 +83,7 @@ class FrankaBSplineImageDataset(BaseImageDataset):
         if not 0 < val_ratio < 1:
             raise ValueError("A validation split is required for checkpoint selection")
         self.include_joint_positions = bool(include_joint_positions)
-        self.replay_keys = ["D435_color", "D405_color", "ee_pose", "control"]
+        self.replay_keys = ["D455_color", "D405_color", "ee_pose", "control"]
         if self.has_gripper:
             self.replay_keys.append("gripper_position")
         if self.include_joint_positions:
@@ -131,7 +131,7 @@ class FrankaBSplineImageDataset(BaseImageDataset):
             self.regular_action_dim if self.raw_action_concat else 0
         )
         self.key_first_k = {
-            "D435_color": self.n_obs_steps,
+            "D455_color": self.n_obs_steps,
             "D405_color": self.n_obs_steps,
             "ee_pose": self.n_obs_steps,
         }
@@ -343,7 +343,7 @@ class FrankaBSplineImageDataset(BaseImageDataset):
 
     def __getitem__(self, idx: int) -> Dict[str, torch.Tensor]:
         sample = self.sampler.sample_sequence(idx)
-        sideview = np.moveaxis(sample["D435_color"], -1, 1).astype(np.float32)
+        sideview = np.moveaxis(sample["D455_color"], -1, 1).astype(np.float32)
         sideview *= 1.0 / 255.0
         wrist = np.moveaxis(sample["D405_color"], -1, 1).astype(np.float32)
         wrist *= 1.0 / 255.0
