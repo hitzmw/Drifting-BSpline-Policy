@@ -118,8 +118,11 @@ class FramePolicy:
             raise ValueError("Expected two consecutive frames, oldest first")
         return self._predict([prepare_frame(f, self.task, self.color_order) for f in frames])
 
-    def step(self, frame, infer=True):
+    def observe(self, frame):
         self.history.append(prepare_frame(frame, self.task, self.color_order))
+
+    def step(self, frame, infer=True):
+        self.observe(frame)
         if infer and len(self.history) == 2:
             return self._predict(self.history)
         return None
@@ -147,22 +150,33 @@ class FrankaPolicy(FramePolicy):
         super().reset()
         self.model.reset()
 
-    @torch.inference_mode()
-    def predict_prepared(self, batch):
-        tensors = {
+    def _tensors(self, batch):
+        return {
             key: torch.as_tensor(x, device=self.model.device, dtype=torch.float32)[None]
             for key, x in batch.items()
         }
-        result = self.model.predict_action(tensors)
+
+    @torch.inference_mode()
+    def predict_spline(self, batch):
+        parameters = self.model.predict_parameters(self._tensors(batch))
+        return parameters[0].cpu().numpy()
+
+    @torch.inference_mode()
+    def predict_prepared(self, batch):
+        result = self.model.predict_action(self._tensors(batch))
         return result["action"][0].cpu().numpy()
 
-    def check(self):
-        """Warm up both cameras and the policy without opening a robot connection."""
-        sample = {
+    @staticmethod
+    def example_frame():
+        """Synthetic inputs for checking the pipeline without opening hardware."""
+        return {
             "D455_color": np.zeros((128, 128, 3), dtype=np.uint8),
             "D405_color": np.zeros((128, 128, 3), dtype=np.uint8),
             "ee_pose": np.zeros(6),
             "joint_positions": np.zeros(7),
             "gripper_position": np.zeros(1),
         }
+
+    def check(self):
+        sample = self.example_frame()
         return self.predict([sample, sample]).shape

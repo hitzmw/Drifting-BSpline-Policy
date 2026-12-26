@@ -350,20 +350,24 @@ class DriftingUnetBSplineImagePolicy(BaseImagePolicy):
             self.model_action_dim,
         )
 
-    def predict_action(
-        self,
-        obs_dict: Dict[str, torch.Tensor],
-        generator: torch.Generator | None = None,
-    ) -> Dict[str, torch.Tensor]:
+    def predict_parameters(self, obs_dict, generator=None):
+        """Return one unnormalized spline without choosing execution times."""
         global_condition = self._encode_observation(obs_dict)
         normalized_model_action = self._generate_normalized_action(
             global_condition,
             samples_per_observation=1,
             generator=generator,
         )[:, 0]
-        bspline_action = self._unnormalize_action_slice(
+        return self._unnormalize_action_slice(
             normalized_model_action, 0, self.bspline_action_dim
         )
+
+    def predict_action(
+        self,
+        obs_dict: Dict[str, torch.Tensor],
+        generator: torch.Generator | None = None,
+    ) -> Dict[str, torch.Tensor]:
+        bspline_action = self.predict_parameters(obs_dict, generator)
         result = {
             "action": bspline_action,
             "action_pred": bspline_action,

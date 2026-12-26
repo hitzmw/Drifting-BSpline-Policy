@@ -48,7 +48,8 @@ task:
     val_ratio: 0.02
     max_train_episodes: null
     cache_base_path: null
-    raw_action_concat: false
+    raw_action_concat: true
+    raw_action_sampling_mode: bspline_interval
 
 policy:
   _target_: bspline_policy.policy.drifting_unet_franka_bspline_image_policy.DriftingUnetFrankaBSplineImagePolicy
@@ -71,6 +72,9 @@ policy:
   gen_per_label: 8
   bspline_degree: ${task.dataset.bspline_degree}
   raw_action_concat: ${task.dataset.raw_action_concat}
+  raw_action_training_mode: decode_consistency
+  raw_action_loss_weight: 0.1
+  raw_action_consistency_detach_knots: true
 
 ema:
   _target_: diffusion_policy.model.diffusion.ema_model.EMAModel
@@ -128,6 +132,8 @@ logging:
   group: null
 
 checkpoint:
+  # Minimize this metric for deployment, independently of archival retention.
+  selection_metric: train_action_mse_error
   topk:
     monitor_key: val_loss
     mode: min

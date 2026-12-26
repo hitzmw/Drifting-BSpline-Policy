@@ -133,6 +133,8 @@ logging:
   group: null
 
 checkpoint:
+  # Minimize this metric for deployment, independently of archival retention.
+  selection_metric: train_action_mse_error
   topk:
     monitor_key: val_loss
     mode: min

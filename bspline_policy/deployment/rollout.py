@@ -6,6 +6,7 @@ import time
 import numpy as np
 
 from bspline_policy.deployment.franka import validate_chunk
+from bspline_policy.deployment.segments import AsyncPlanner, PERIOD
 
 
 def _vector(values):
@@ -35,7 +36,10 @@ class JointLimits:
             raise ValueError("Joint target changed too quickly")
 
 
-def run_episode(policy, robot, steps, *, execute=False, limits=None, cameras=None):
+def run_episode(
+    policy, robot, steps, *, execute=False, limits=None, cameras=None,
+    mode="async", lead_ms=60,
+):
     """Refresh history every tick. Only explicit execution may issue commands.
 
     The controller supplies get_observation(), command_joint_position(action)
@@ -51,12 +55,15 @@ def run_episode(policy, robot, steps, *, execute=False, limits=None, cameras=Non
     )):
         raise TypeError("Incomplete Franka controller interface")
 
+    if mode not in ("async", "chunk"):
+        raise ValueError("Unknown rollout mode")
     pending = deque()
-    period = 1.0 / 20
+    period = PERIOD
     previous = None
     count = 0
     last_stamps = None
     policy.reset()
+    planner = AsyncPlanner(policy, lead_ms) if mode == "async" else None
     try:
         next_tick = time.monotonic()
         while count < steps:
@@ -70,9 +77,13 @@ def run_episode(policy, robot, steps, *, execute=False, limits=None, cameras=Non
                     frame[key] = bgr[..., ::-1]
                     if execute:
                         stamps.append(stamp_ns / 1e9)
-            actions = policy.step(frame, infer=not pending)
-            if actions is not None:
-                pending.extend(validate_chunk(actions, policy.task))
+            if planner is not None:
+                target = planner.tick(frame, previous, time.monotonic(), steps - count)
+            else:
+                actions = policy.step(frame, infer=not pending)
+                if actions is not None:
+                    pending.extend(validate_chunk(actions, policy.task))
+                target = pending.popleft().copy() if pending else None
             if execute:
                 now = time.monotonic()
                 if (now > deadline or any(not 0 <= now - stamp <= period for stamp in stamps)
@@ -80,12 +91,11 @@ def run_episode(policy, robot, steps, *, execute=False, limits=None, cameras=Non
                             any(t <= old for t, old in zip(stamps, last_stamps)))):
                     raise TimeoutError("Stale observation or missed control deadline")
                 last_stamps = stamps
-            if pending:
-                target = pending.popleft().copy()
+            if target is not None:
                 if execute:
                     limits.check(target, frame["joint_positions"], previous)
-                    previous = target[:7].copy()
-                    robot.command_joint_position(target)
+                    robot.command_joint_position(target.copy())
+                previous = target[:7].copy()
                 count += 1
             next_tick = deadline
             if time.monotonic() > deadline:
@@ -93,7 +103,16 @@ def run_episode(policy, robot, steps, *, execute=False, limits=None, cameras=Non
                     raise TimeoutError("Controller missed its next tick")
                 next_tick = time.monotonic()
     finally:
-        if execute:
-            robot.stop()
-        policy.reset()
+        # Signal the controller before waiting for any outstanding inference.
+        try:
+            if execute:
+                robot.stop()
+        finally:
+            if planner is not None:
+                planner.close()
+                print(
+                    f"Spline requests={planner.requests}, aligned switches={planner.switches}, "
+                    f"lead={planner.lead_ticks * PERIOD * 1000:.0f} ms"
+                )
+            policy.reset()
     return count

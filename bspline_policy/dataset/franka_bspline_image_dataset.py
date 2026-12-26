@@ -81,7 +81,7 @@ class FrankaBSplineImageDataset(BaseImageDataset):
                 or np.any(np.diff(np.r_[0, ends]) <= bspline_degree)):
             raise ValueError("Provide at least two complete episodes long enough to fit a spline")
         if not 0 < val_ratio < 1:
-            raise ValueError("A validation split is required for checkpoint selection")
+            raise ValueError("A validation split is required to compute val_loss")
         self.include_joint_positions = bool(include_joint_positions)
         self.replay_keys = ["D455_color", "D405_color", "ee_pose", "control"]
         if self.has_gripper:

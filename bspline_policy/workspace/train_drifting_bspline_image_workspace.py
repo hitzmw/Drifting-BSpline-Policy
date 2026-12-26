@@ -26,7 +26,7 @@ from diffusion_policy.workspace.base_workspace import BaseWorkspace
 class TrainDriftingBSplineImageWorkspace(BaseWorkspace):
     """Train and validate offline on Franka demonstrations."""
 
-    include_keys = ("global_step", "epoch")
+    include_keys = ("global_step", "epoch", "best_selection")
     training_label = "Drifting-BSpline"
 
     def __init__(self, cfg: OmegaConf, output_dir=None):
@@ -46,6 +46,23 @@ class TrainDriftingBSplineImageWorkspace(BaseWorkspace):
         )
         self.global_step = 0
         self.epoch = 0
+        self.best_selection = None
+
+    def _select_for_deployment(self, metrics):
+        """Track the minimum combined spline and action MSE across checkpoint candidates."""
+        key = self.cfg.checkpoint.selection_metric
+        value = float(metrics[key])
+        if not np.isfinite(value):
+            raise ValueError(f"Nonfinite selection metric {key}")
+        best = self.best_selection
+        if best and best["metric"] == key and value >= best["value"]:
+            return
+        self.best_selection = {"metric": key, "value": value, "epoch": self.epoch}
+        path = self.get_checkpoint_path(tag="best")
+        temporary = path.with_suffix(".ckpt.tmp")
+        self.save_checkpoint(path=temporary, use_thread=False)
+        os.replace(temporary, path)
+        print(f"Selected epoch {self.epoch} for deployment ({key}={value:.8g})")
 
     @staticmethod
     def _mean_metric_dict(metric_values):
@@ -260,9 +277,9 @@ class TrainDriftingBSplineImageWorkspace(BaseWorkspace):
                             }
                         )
 
-                if (
-                    train_sampling_batch is not None
-                    and self.epoch % int(cfg.training.sample_every) == 0
+                checkpoint_due = self.epoch % int(cfg.training.checkpoint_every) == 0
+                if train_sampling_batch is not None and (
+                    checkpoint_due or self.epoch % int(cfg.training.sample_every) == 0
                 ):
                     with torch.no_grad():
                         prediction_result = policy.predict_action(
@@ -284,7 +301,10 @@ class TrainDriftingBSplineImageWorkspace(BaseWorkspace):
                                 prediction[..., channels], target[..., channels]
                             ).item()
 
-                if self.epoch % int(cfg.training.checkpoint_every) == 0:
+                if checkpoint_due:
+                    self._select_for_deployment(epoch_log)
+                    epoch_log["best_epoch"] = self.best_selection["epoch"]
+                    epoch_log["best_action_mse"] = self.best_selection["value"]
                     if cfg.checkpoint.save_last_ckpt:
                         self.save_checkpoint()
                     if cfg.checkpoint.save_last_snapshot:

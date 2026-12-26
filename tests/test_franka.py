@@ -121,7 +121,7 @@ def test_franka_train_and_decode(tmp_path, task):
     _write_replay(path, with_gripper=bowl)
     cfg.task.dataset.zarr_path = str(path)
     dataset = hydra.utils.instantiate(cfg.task.dataset)
-    assert dataset[0]["action"].shape == (16, 9 if bowl else 15)
+    assert dataset[0]["action"].shape == (16, 17 if bowl else 15)
     assert set(dataset[0]["obs"]) == set(cfg.shape_meta.obs)
     # Keep both real image encoders; reduce only UNet width for the CPU check.
     cfg.policy.down_dims = [32, 64, 128]
@@ -136,8 +136,7 @@ def test_franka_train_and_decode(tmp_path, task):
     loss, metrics = policy.compute_loss(batch, return_info=True)
     assert torch.isfinite(loss)
     expected = metrics["drift_loss"]
-    if not bowl:
-        expected = expected + 0.1 * metrics["raw_action_consistency_loss"]
+    expected = expected + 0.1 * metrics["raw_action_consistency_loss"]
     torch.testing.assert_close(loss.detach(), expected)
     loss.backward()
     for module in (policy.model, policy.obs_encoder):
@@ -148,8 +147,7 @@ def test_franka_train_and_decode(tmp_path, task):
     torch.manual_seed(123)
     with torch.no_grad():
         result = policy.predict_action(batch["obs"])
-    if not bowl:
-        assert result["joint_action_pred"].shape == (1, 16, 15)
+    assert result["joint_action_pred"].shape == (1, 16, 17 if bowl else 15)
     assert result["bspline_action"].shape == (1, 16, 9 if bowl else 8)
     assert result["action"].shape == (1, 8, 8 if bowl else 7)
     assert torch.isfinite(result["action"]).all()
@@ -175,3 +173,34 @@ def test_franka_train_and_decode(tmp_path, task):
     predicted = loaded.predict(frames)
     expected = validate_chunk(result["action"][0].numpy(), task)
     np.testing.assert_allclose(predicted, expected, atol=1e-5)
+
+
+@pytest.mark.parametrize("task", ["franka_bowl", "wipe_bb"])
+def test_deployment_selection_uses_combined_action_mse(tmp_path, task, monkeypatch):
+    from bspline_policy.workspace.train_drifting_bspline_image_workspace import (
+        TrainDriftingBSplineImageWorkspace,
+    )
+
+    workspace = TrainDriftingBSplineImageWorkspace.__new__(TrainDriftingBSplineImageWorkspace)
+    workspace.cfg = config(task)
+    workspace._output_dir = str(tmp_path)
+    workspace.best_selection = None
+
+    def save(path, use_thread):
+        assert not use_thread
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(str(workspace.epoch))
+
+    monkeypatch.setattr(workspace, "save_checkpoint", save)
+    # Each metric has a different minimum. The combined MSE selects best.ckpt.
+    for epoch, raw, combined, val in [(0, 1, 3, 3), (25, 2, 1.5, 5), (50, 3, 4, 0)]:
+        workspace.epoch = epoch
+        workspace._select_for_deployment({
+            "train_raw_action_mse_error": raw,
+            "train_action_mse_error": combined,
+            "val_loss": val,
+        })
+    assert workspace.best_selection == {
+        "metric": "train_action_mse_error", "value": 1.5, "epoch": 25
+    }
+    assert workspace.get_checkpoint_path("best").read_text() == "25"

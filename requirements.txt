@@ -15,6 +15,7 @@ dill>=0.3.6,<0.5
 tqdm>=4.65
 wandb==0.28.1
 h5py
+six
 psutil
 termcolor
 tensorboard

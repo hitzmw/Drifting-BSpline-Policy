@@ -5,6 +5,7 @@ from contextlib import ExitStack
 from importlib import import_module
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 from bspline_policy.deployment.franka import ACTION_DIMS, FrankaPolicy, export_policy
 from bspline_policy.deployment.rollout import JointLimits, run_episode
@@ -29,10 +30,16 @@ def main():
             command.add_argument("--steps", type=int, required=True)
             command.add_argument("--color-order", choices=("rgb", "bgr"), default="rgb")
             command.add_argument("--cameras", nargs=2, metavar=("SIDE_SERIAL", "WRIST_SERIAL"))
+            command.add_argument("--mode", choices=("async", "chunk"), default="async")
+            command.add_argument("--lead-ms", type=float, default=60,
+                                 help="Fixed lead time for spline requests in ms (default 60)")
             command.add_argument("--execute", action="store_true")
             command.add_argument("--limits", type=Path, help="Site joint limits in JSON")
         else:
             command.add_argument("--weights", required=True)
+            if name == "check":
+                command.add_argument("--steps", type=int, default=0,
+                                     help="Run the async loop with synthetic frames and no hardware")
             if name == "serve":
                 command.add_argument("--port", type=int, default=5555)
     args = parser.parse_args()
@@ -46,8 +53,11 @@ def main():
             print(f"{policy.task} action shape {policy.check()}")
         else:
             policy = PolicyClient(args.task, args.port, args.color_order)
-            stack.callback(policy.close)
-        if args.command == "serve":
+        if args.command == "check" and args.steps:
+            reader = SimpleNamespace(get_observation=policy.example_frame)
+            count = run_episode(policy, reader, args.steps)
+            print(f"Checked {count} targets without hardware")
+        elif args.command == "serve":
             serve(policy, args.port)
         elif args.command == "rollout":
             if args.task != policy.task:
@@ -67,7 +77,8 @@ def main():
             if hasattr(robot, "close"):
                 stack.callback(robot.close)
             count = run_episode(
-                policy, robot, args.steps, execute=args.execute, limits=limits, cameras=cameras
+                policy, robot, args.steps, execute=args.execute, limits=limits, cameras=cameras,
+                mode=args.mode, lead_ms=args.lead_ms,
             )
             print(f"Processed {count} targets, execution enabled={args.execute}")
 

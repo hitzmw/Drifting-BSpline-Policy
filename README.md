@@ -21,8 +21,8 @@ Provide your own Zarr demonstrations with cumulative `meta/episode_ends`. Both t
 
 | Task | Additional observation | Control target |
 | --- | --- | --- |
-| `franka_bowl` | `data/gripper_position` | 7 absolute joint angles and a gripper command |
-| `wipe_bb` | `data/joint_positions` | 7 absolute joint angles |
+| `franka_bowl` (*Pick and Place* in the paper) | `data/gripper_position` | 7 absolute joint angles and a gripper command |
+| `wipe_bb` (*Board Wiping* in the paper) | `data/joint_positions` | 7 absolute joint angles |
 
 ```bash
 task=franka_bowl  # or wipe_bb
@@ -31,20 +31,24 @@ python train.py --config-name="${task}" task.dataset.zarr_path=/path/to/demos.za
   hydra.run.dir="${run}"
 ```
 
+Both tasks use decoded action consistency with weight 0.1. At checkpoint intervals (every 25 epochs by default), training saves the EMA policy with the lowest `train_action_mse_error` to `best.ckpt`. This metric averages squared errors over the concatenated spline parameters and decoded actions on a fixed training batch.
+
 ## Deploy
 
 Export a trusted training checkpoint and check inference locally with synthetic inputs.
 
 ```bash
-python deploy.py export --checkpoint "${run}/checkpoints/latest.ckpt" --output "${run}/policy.pt"
-python deploy.py check --weights "${run}/policy.pt" --device cpu
+python deploy.py export --checkpoint "${run}/checkpoints/best.ckpt" --output "${run}/policy.pt"
+python deploy.py check --weights "${run}/policy.pt" --device cpu --steps 32
 ```
 
-[FrankaPolicy](bspline_policy/deployment/franka.py) takes two consecutive RGB and robot observations at 20 Hz and returns eight targets. The [rollout loop](bspline_policy/deployment/rollout.py) refreshes observations at each tick. It defaults to read-only operation.
+The [20 Hz rollout loop](bspline_policy/deployment/rollout.py) defaults to read-only operation. In `--mode async`, a worker predicts a continuous spline from the two latest observations while the controller samples the current segment. The next prediction is requested when the remaining segment duration first falls at or below a fixed threshold (60 ms by default, set with `--lead-ms`). On handoff, [alignment](bspline_policy/deployment/segments.py) searches up to the first 50% of the new segment for a match to the last commanded position using absolute differences across seven joints. The gripper is excluded. No velocity matching is applied.
+
+If the next segment is unavailable when the current spline expires, the loop stops. Use `--mode chunk` for synchronous eight-action execution.
 
 ```bash
 python deploy.py rollout --weights "${run}/policy.pt" --task "${task}" \
-  --robot my_controller:connect --steps 100
+  --robot my_controller:connect --steps 100 --mode async --lead-ms 60
 ```
 
 Replace `my_controller:connect` with your site's controller factory. Its `get_observation()` returns the fields above without the `data/` prefix. For direct Linux camera capture, pass `--cameras SIDE_SERIAL WRIST_SERIAL`. For a separate inference process, run `python deploy.py serve --weights "${run}/policy.pt" --port 5555` and replace `--weights ...` in the rollout command with `--port 5555` on the same host.
